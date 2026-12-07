@@ -1,4 +1,6 @@
 import json
+import hashlib
+from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from loguru import logger
@@ -25,10 +27,27 @@ class SemanticMemoryController(BaseMemoryController[SemanticMemory]):
         items = self._load_jsonl()
         return {m.fact.lower(): m for m in items if m.metabolic_tier == "warm"}
 
+    @staticmethod
+    def fact_id(fact: str) -> str:
+        return "sem_" + hashlib.sha256(fact.strip().lower().encode("utf-8")).hexdigest()[:32]
+
+    def retire_fact(self, fact_id: str, superseded_by: str) -> bool:
+        items = self._load_jsonl()
+        changed = False
+        for item in items:
+            if item.id == fact_id and not item.is_locked and not item.is_obsolete:
+                item.is_obsolete = True
+                item.metadata["superseded_by"] = superseded_by
+                changed = True
+        if changed:
+            self._save_jsonl(items)
+            self.knowledge = self._load_map()
+        return changed
+
     def add_fact(self, fact: str, category: str, confidence: float = 1.0, source_ids: List[str] = None, status: str = "pending_review", visibility: str = "private", metadata: Dict[str, Any] = None, supersedes_id: Optional[str] = None, is_locked: bool = False):
         """Records a new semantic fact, always initialized in the WARM tier."""
         memory = SemanticMemory(
-            id=f"sem_{hash(fact.lower()) & 0xffffffff}",
+            id=self.fact_id(fact),
             fact=fact,
             category=category,
             confidence=confidence,
@@ -40,9 +59,11 @@ class SemanticMemoryController(BaseMemoryController[SemanticMemory]):
             metabolic_tier="warm",
             metadata=metadata or {}
         )
-        self.knowledge[fact.lower()] = memory
+        existing = self.knowledge.get(fact.lower())
+        if existing and not existing.is_obsolete:
+            return existing
         self._append_to_jsonl(memory)
-        self.lookup.cache_clear()
+        self.knowledge[fact.lower()] = memory
         logger.info(f"New semantic knowledge added [{category}]: {fact}")
 
     def archive_stale_facts(self, threshold_days: int = 7, min_access: int = 5):
@@ -66,7 +87,6 @@ class SemanticMemoryController(BaseMemoryController[SemanticMemory]):
                     
         if archived_count > 0:
             self._save_jsonl(all_items)
-            self.lookup.cache_clear()
             logger.warning(f"Metabolic Archival: {archived_count} facts moved to COLD tier.")
         return archived_count
 
@@ -98,4 +118,4 @@ class SemanticMemoryController(BaseMemoryController[SemanticMemory]):
 
     def get_by_category(self, category: str) -> List[SemanticMemory]:
         """Returns all facts in a category (warm only)."""
-        return [m for m in self.knowledge.values() if m.category == category]
+        return [m for m in self.knowledge.values() if m.category == category and not m.is_obsolete]

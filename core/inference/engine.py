@@ -8,7 +8,7 @@ Supported backends (set INFERENCE_BACKEND in .env or environment):
   stub       — Returns placeholder text; useful for offline testing
 """
 
-from typing import List, Optional, Any
+from typing import List, Optional, Any, Dict, Tuple
 from loguru import logger
 from core.config.settings import settings
 
@@ -17,8 +17,6 @@ import asyncio
 import base64
 from core.cognition.models import ConsolidatedMemory, SemanticFact
 
-_global_engine = None
-
 class InferenceEngine:
     """
     Generates responses for the MNEMOS digital twin.
@@ -26,20 +24,11 @@ class InferenceEngine:
     Now evolved with System 2 Reflection (Consolidation) and Singleton Pattern.
     """
 
-    def __new__(cls, *args, **kwargs):
-        global _global_engine
-        if _global_engine is None:
-            _global_engine = super(InferenceEngine, cls).__new__(cls)
-            _global_engine._initialized = False
-        return _global_engine
-
     def __init__(self, mode: str = "baseline", model_path: Optional[str] = None):
-        if self._initialized: return
         self.mode = mode
         self.model_path = model_path
         self.baseline_gen = None
         self._lock = threading.Lock()
-        self._initialized = True
 
     def consolidate(self, episodes: List[Any], user_id: Optional[str] = None) -> ConsolidatedMemory:
         """
@@ -74,7 +63,10 @@ class InferenceEngine:
                         logger.error(f"Perceptual failure on {media_uri}: {ve}")
         
         # 2. Build the extraction prompt
-        history_text = "\n".join([f"[{e.sender_id}]: {e.content}" for e in episodes])
+        user_episodes = [e for e in episodes if getattr(e, "sender_id", None) not in (None, "assistant", "system", "tool")]
+        if not user_episodes:
+            return ConsolidatedMemory(new_facts=[])
+        history_text = "\n".join(f"[{e.sender_id}]: {e.content}" for e in user_episodes)
         vision_text = "\n".join(vision_insights)
         
         prompt = f"""
@@ -123,7 +115,7 @@ class InferenceEngine:
                         fact=f["fact"],
                         confidence=f["confidence"],
                         category=f.get("category", "general"),
-                        source_ids=[e.id for e in episodes],
+                        source_ids=[e.id for e in user_episodes],
                         original_media_uri=media_uri
                     ))
                 return ConsolidatedMemory(new_facts=facts)
@@ -139,7 +131,10 @@ class InferenceEngine:
         """
         logger.info(f"Synthesizing Behavioral DNA from {len(episodes)} episodes...")
         
-        history_text = "\n".join([f"[{e.sender_id}]: {e.content}" for e in episodes])
+        user_episodes = [e for e in episodes if getattr(e, "sender_id", None) not in (None, "assistant", "system", "tool")]
+        if not user_episodes:
+            return {}
+        history_text = "\n".join(f"[{e.sender_id}]: {e.content}" for e in user_episodes)
         prompt = f"""
         Analyze the conversation history and characterize the USER'S personality markers.
         Return a JSON object with scores from 0.0 to 1.0 for:
@@ -288,7 +283,7 @@ class InferenceEngine:
         
         if not swarm_results:
             logger.error("Swarm Parity Critical: All nodes distorted.")
-            primary_res = self.generate(context, system_prompt)
+            primary_res = await asyncio.to_thread(self.generate, context, system_prompt)
             return {"fail-safe": primary_res}, {"fail-safe": True}, {"fail-safe": 0.0}
             
         return swarm_results, performance_map, latency_map

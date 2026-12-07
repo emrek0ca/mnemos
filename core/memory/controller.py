@@ -38,18 +38,8 @@ class MemoryController:
 
     async def perceive(self, content: str, sender_id: str, metadata: Optional[Dict[str, Any]] = None) -> None:
         """Async entry point for sensory data ingestion."""
-        from datetime import datetime
-        await self.episodic.aappend_to_jsonl(
-             EpisodicMemory(
-                id=f"epi_{int(datetime.now().timestamp() * 1000)}",
-                content=content,
-                sender_id=sender_id,
-                metadata=metadata or {}
-            )
-        )
-        # Note: We still need to update the in-memory lists and FAISS index
-        # For now, we'll maintain the sync add() but plan for a full async Indexer.
-        self.episodic.add(content, sender_id, metadata=metadata)
+        # add() owns both persistence and the vector index; write exactly once.
+        await anyio.to_thread.run_sync(lambda: self.episodic.add(content, sender_id, metadata=metadata))
 
     async def aretrieve_recent(self, limit: int = 10) -> List[EpisodicMemory]:
         """Async short-term recall."""
@@ -57,7 +47,7 @@ class MemoryController:
 
     async def asearch_semantic(self, query: str, limit: int = 3) -> List[EpisodicMemory]:
         """Async semantic fact recall."""
-        return self.episodic.search(query, limit=limit)
+        return await anyio.to_thread.run_sync(lambda: self.episodic.search(query, limit=limit))
 
     def automatic_background_consolidate(self) -> None:
         """Entry point for the background worker to trigger periodic reflection."""
@@ -74,7 +64,7 @@ class MemoryController:
         """
         # 1. Select unconsolidated episodes
         recent = self.episodic.retrieve_recent(limit=20)
-        unconsolidated = [m for m in recent if not m.metadata.get("consolidated")]
+        unconsolidated = [m for m in recent if not m.metadata.get("consolidated") and m.sender_id not in ("assistant", "system", "tool")]
         
         if len(unconsolidated) < 5:
             logger.debug("Insufficient new episodic data for meaningful consolidation.")
@@ -96,7 +86,7 @@ class MemoryController:
             conflicts = refiner.find_contradictions(fact.fact)
             
             # Lineage Tracking
-            new_fact_id = f"sem_{hash(fact.fact.lower()) & 0xffffffff}"
+            new_fact_id = self.semantic.fact_id(fact.fact)
             primary_supersedes = conflicts[0] if conflicts else None
             
             if conflicts:
@@ -115,7 +105,8 @@ class MemoryController:
             )
             
         # 4. Behavioral Profiling & DNA Synthesis
-        new_dna = inference.synthesize_behavioral_dna(unconsolidated)
+        user_episodes = [m for m in unconsolidated if m.sender_id not in ("assistant", "system", "tool")]
+        new_dna = inference.synthesize_behavioral_dna(user_episodes) if user_episodes else {}
         if new_dna:
             alpha = 0.2 # Smoothing Factor
             dna = self.procedural.dna
@@ -127,11 +118,13 @@ class MemoryController:
             self.procedural.save_dna()
             logger.info("Governance: Behavioral DNA matured.")
 
-        self.procedural.analyze_recent_batch([m.content for m in unconsolidated])
+        if user_episodes:
+            self.procedural.analyze_recent_batch([m.content for m in user_episodes])
         
         # 5. Mark consolidated
         for m in unconsolidated:
             m.metadata["consolidated"] = True
+        self.episodic._save_jsonl(self.episodic.memories)
             
         logger.success("Consolidation & Reflection cycle complete.")
 

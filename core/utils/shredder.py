@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from loguru import logger
-from typing import List
+from typing import List, Any
 
 class ForensicShredder:
     """
@@ -20,9 +20,15 @@ class ForensicShredder:
                 # Get file size
                 file_size = path.stat().st_size
                 # Overwrite with random data or zeros
-                with open(path, "ba+") as f:
+                with open(path, "r+b") as f:
                     f.seek(0)
-                    f.write(os.urandom(file_size))
+                    remaining = file_size
+                    while remaining:
+                        block = min(remaining, 1024 * 1024)
+                        f.write(os.urandom(block))
+                        remaining -= block
+                    f.flush()
+                    os.fsync(f.fileno())
                 logger.debug(f"Shredder: Securely overwritten {path.name}")
             
             os.remove(path)

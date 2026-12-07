@@ -6,8 +6,8 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile, File
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Depends
+from fastapi.responses import JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
@@ -64,7 +64,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -76,14 +76,17 @@ app.include_router(auth.router)
 # -------------------------------------------------------------------------
 
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest):
+async def chat(request: ChatRequest, username: str = Depends(auth.require_user)):
     """Primary episodic ingestion channel for the digital twin."""
+    auth.require_owner(request.userId, username)
+    if request.media_uri:
+        _owned_media(username, request.media_uri)
     try:
-        agent = get_agent(request.userId)
+        agent = get_agent(username)
         metadata = {"media_uri": request.media_uri} if request.media_uri else {}
         
         # Async cognitive processing
-        raw_response = await agent.aprocess(request.message, user_id=request.userId, metadata=metadata)
+        raw_response = await agent.aprocess(request.message, user_id=username, metadata=metadata)
         
         # Affective Pulse Synthesis
         # Pulse Synchronization (v3.9.5)
@@ -110,8 +113,9 @@ async def chat(request: ChatRequest):
 # -------------------------------------------------------------------------
 
 @app.get("/api/memory/stats", response_model=MemoryStats)
-async def get_memory_stats(userId: str):
+async def get_memory_stats(userId: str, username: str = Depends(auth.require_user)):
     """Aggregates memory volume across all storage tiers with metabolic breakdown."""
+    auth.require_owner(userId, username)
     mem = get_agent(userId).memory
     
     # Calculate metabolic distribution
@@ -130,8 +134,9 @@ async def get_memory_stats(userId: str):
     )
 
 @app.get("/api/memory/graph")
-async def get_memory_graph(userId: str):
+async def get_memory_graph(userId: str, username: str = Depends(auth.require_user)):
     """Constructs a semantic map of conceptual relationships."""
+    auth.require_owner(userId, username)
     knowledge = get_agent(userId).memory.semantic.knowledge
     nodes = []
     edges = []
@@ -149,8 +154,9 @@ async def get_memory_graph(userId: str):
     return {"nodes": nodes, "edges": edges}
 
 @app.get("/api/nexus/perceptions", response_model=List[Perception])
-async def get_nexus_perceptions(userId: str):
+async def get_nexus_perceptions(userId: str, username: str = Depends(auth.require_user)):
     """Retrieves recent multi-modal perceptions for the Omni-Nexus feed."""
+    auth.require_owner(userId, username)
     memories = list(get_agent(userId).memory.semantic.knowledge.values())
     perceptions = [
         Perception(
@@ -168,8 +174,9 @@ async def get_nexus_perceptions(userId: str):
 # -------------------------------------------------------------------------
 
 @app.get("/api/evolution/stats", response_model=EvolutionStats)
-async def get_evolution_stats(userId: str):
+async def get_evolution_stats(userId: str, username: str = Depends(auth.require_user)):
     """Calculates real-time alignment and RSI metrics for the identity loop."""
+    auth.require_owner(userId, username)
     from core.orchestration.evolution import MnemosEvolver
     agent = get_agent(userId)
     evolver = MnemosEvolver(agent.memory)
@@ -183,28 +190,20 @@ async def get_evolution_stats(userId: str):
     )
 
 @app.get("/api/meta/proposals", response_model=List[EvolutionProposal])
-async def get_meta_proposals():
+async def get_meta_proposals(username: str = Depends(auth.require_user)):
     """Returns the current pending RSI architectural proposals."""
-    proposals = meta_brain.scan_for_optimization()
-    return [EvolutionProposal(**p) for p in proposals]
+    raise HTTPException(403, "System-wide governance is not exposed to user sessions")
+
 
 @app.post("/api/meta/integrate/{proposal_id}")
-async def integrate_proposal(proposal_id: str):
-    """Triggers autonomous integration of a system-level refactor."""
-    try:
-        from core.inference.engine import InferenceEngine
-        result = meta_brain.integrate_proposal(proposal_id, InferenceEngine())
-        if result["success"]:
-            telemetry.record_event("RSI_SUCCESS", f"Integrated proposal {proposal_id}", "SUCCESS")
-            return result
-        raise HTTPException(status_code=500, detail=result.get("error"))
-    except Exception as e:
-        telemetry.record_event("RSI_FAILURE", str(e), "ERROR")
-        raise HTTPException(status_code=500, detail=str(e))
+async def integrate_proposal(proposal_id: str, username: str = Depends(auth.require_user)):
+    raise HTTPException(403, "System-wide code modification is disabled over HTTP")
+
 
 @app.post("/api/evolution/shred")
-async def trigger_shredder(userId: str):
+async def trigger_shredder(userId: str, username: str = Depends(auth.require_user)):
     """Fires the Forensic Shredder for all consolidated visual stimulants."""
+    auth.require_owner(userId, username)
     count = get_agent(userId).memory.trigger_forensic_shredder()
     if count > 0:
         telemetry.record_event("SHRED_COMPLETE", f"User {userId}: {count} assets purged.", "SUCCESS")
@@ -215,8 +214,9 @@ async def trigger_shredder(userId: str):
 # -------------------------------------------------------------------------
 
 @app.get("/api/lattice/status", response_model=LatticeStatus)
-async def get_lattice_status(userId: str):
+async def get_lattice_status(userId: str, username: str = Depends(auth.require_user)):
     """Returns the current state of the user-isolated reasoning swarm."""
+    auth.require_owner(userId, username)
     st = get_agent(userId).lattice.get_lattice_status()
     
     # Map node health and reputation (v4.2.5+)
@@ -235,14 +235,15 @@ async def get_lattice_status(userId: str):
     )
 
 @app.get("/api/identity/dna")
-async def get_identity_dna(userId: str):
+async def get_identity_dna(userId: str, username: str = Depends(auth.require_user)):
     """Exposes the Behavioral DNA markers of the twin instance."""
+    auth.require_owner(userId, username)
     return get_agent(userId).memory.procedural.dna.model_dump()
 
 @app.get("/api/reflect/pulse")
-async def get_global_pulse():
+async def get_global_pulse(username: str = Depends(auth.require_user)):
     """Retrieves the aggregated affective pulse from the global engine."""
-    return affect_engine.get_pulse()
+    return get_agent(username).affect.get_pulse()
 
 # -------------------------------------------------------------------------
 # 6. SYSTEM UTILS & TELEMETRY
@@ -255,13 +256,31 @@ async def health():
         status="online",
         engine="MNEMOS_PRIME",
         version=settings.VERSION,
-        telemetry=telemetry.get_health_report()
+        telemetry={}
     )
 
-# Static Asset Serving
-media_dir = settings.ARTIFACTS_DIR
-media_dir.mkdir(parents=True, exist_ok=True)
-app.mount("/media", StaticFiles(directory=str(media_dir)), name="media")
+# Do not mount the entire artifacts directory (contains private memory and credentials).
+def _owned_media(username: str, uri: str) -> Path:
+    prefix = f"/media/users/{username}/media/"
+    if not uri.startswith(prefix):
+        raise HTTPException(403, "Invalid media scope")
+    filename = uri[len(prefix):]
+    root = (settings.ARTIFACTS_DIR / "users" / username / "media").resolve()
+    path = (root / filename).resolve()
+    if (not filename or path.parent != root or filename != path.name
+            or path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}):
+        raise HTTPException(403, "Invalid media path")
+    if not path.is_file():
+        raise HTTPException(404, "Media not found")
+    return path
+
+
+@app.get("/media/users/{userId}/media/{filename}")
+def get_media(userId: str, filename: str, username: str = Depends(auth.require_user)):
+    auth.require_owner(userId, username)
+    return FileResponse(_owned_media(username, f"/media/users/{userId}/media/{filename}"),
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
 
 # Sovereign Gold Frontend
 dashboard_dir = Path(__file__).parent.parent.parent / "apps" / "dashboard"

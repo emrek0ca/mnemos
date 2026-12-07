@@ -73,11 +73,11 @@ class MnemosAgent:
         metadata = metadata or {}
         
         # 1. Perception & Sensory Logging
-        vision_anchor = self.vision.describe_image(metadata, user_input=user_input)
+        vision_anchor = await anyio.to_thread.run_sync(lambda: self.vision.describe_image(metadata, user_input=user_input))
         effective_input = f"{user_input} {vision_anchor}".strip()
         
         # Visual Affect Resonance (v3.9.0)
-        visual_pulse = self.vision.analyze_resonance(metadata)
+        visual_pulse = await anyio.to_thread.run_sync(lambda: self.vision.analyze_resonance(metadata))
         
         # 2. Parallel Recall (Velocity Optimized)
         recent_task = self.memory.aretrieve_recent(limit=10)
@@ -92,53 +92,35 @@ class MnemosAgent:
         text_pulse = self.affect.get_aggregate_pulse(history + [effective_input])
         
         # Weighted Aggregation: Image affect has higher weight for immediate stimulus
-        self.affect.valence = (text_pulse["valence"] * 0.4) + (visual_pulse["valence"] * 0.6)
-        self.affect.arousal = (text_pulse["arousal"] * 0.4) + (visual_pulse["arousal"] * 0.6)
+        visual_weight = 0.6 if vision_anchor and not vision_anchor.startswith("[Visual Perception") else 0.0
+        self.affect.valence = text_pulse["valence"] * (1 - visual_weight) + visual_pulse["valence"] * visual_weight
+        self.affect.arousal = text_pulse["arousal"] * (1 - visual_weight) + visual_pulse["arousal"] * visual_weight
+        self.affect.density = text_pulse.get("density", 0.0)
         
-        if not history or history[-1] != effective_input:
-            if effective_input not in history:
-                history.append(effective_input)
-            await self.memory.perceive(effective_input, sender_id=user_id, metadata=metadata)
+        history.append(effective_input)
+        await self.memory.perceive(effective_input, sender_id=user_id, metadata=metadata)
         
         # Build Persona with Grounding, Affect & DNA (v4.0.0)
         system_prompt = self.persona_builder.build_system_prompt(
             semantic_memories=semantic, 
-            affect=pulse,
+            affect=self.affect.get_pulse(),
             dna=self.memory.procedural.dna
         )
         
         # 4. Action (Inference / Swarm Dispatch)
         if settings.SWARM_ENABLED:
             contributions = await self.lattice.dispatch_to_swarm(history, system_prompt=system_prompt)
-            response = self.consensus.resolve(contributions, user_input=user_input)
+            response = await anyio.to_thread.run_sync(lambda: self.consensus.resolve(contributions, user_input=user_input))
         else:
-            response = self.inference.generate(history, system_prompt=system_prompt)
+            response = await anyio.to_thread.run_sync(lambda: self.inference.generate(history, system_prompt=system_prompt))
         
         # 5. Record & Consolidate
         await self.memory.perceive(response, sender_id="assistant")
         
-        # 6. Micro-DNA Evolution (v4.0.0)
-        # Perform real-time style synthesis for the latest turn
-        try:
-            latest_episodes = history[-1:] + [response]
-            new_dna_markers = self.inference.synthesize_behavioral_dna(latest_episodes)
-            if new_dna_markers:
-                # Fast Smoothing (Higher alpha for real-time reactivity)
-                alpha = 0.3
-                dna = self.memory.procedural.dna
-                dna.rationality = (dna.rationality * (1-alpha)) + (new_dna_markers.get('rationality', dna.rationality) * alpha)
-                dna.resonance = (dna.resonance * (1-alpha)) + (new_dna_markers.get('resonance', dna.resonance) * alpha)
-                dna.technical_depth = (dna.technical_depth * (1-alpha)) + (new_dna_markers.get('technical_depth', dna.technical_depth) * alpha)
-                dna.formality = (dna.formality * (1-alpha)) + (new_dna_markers.get('formality', dna.formality) * alpha)
-                dna.lexical_complexity = (dna.lexical_complexity * (1-alpha)) + (new_dna_markers.get('lexical_complexity', dna.lexical_complexity) * alpha)
-                self.memory.procedural.save_dna()
-                logger.info("[Evolution] Micro-DNA synthesis complete.")
-        except Exception as ee:
-            logger.error(f"Micro-DNA synthesis failed: {ee}")
-
+        # Learn only from user-authored episodes during consolidation.
         if self.turn_count % self.consolidation_interval == 0:
             logger.info(f"Reflecting on turn {self.turn_count} (Autonomous Consolidation)...")
-            self.memory.consolidate(self.inference)
+            await anyio.to_thread.run_sync(lambda: self.memory.consolidate(self.inference, user_id=self.user_id))
 
         latency_ms = (time.time() - start_time) * 1000
         telemetry.record_turn(latency_ms=latency_ms, memory_hits=len(semantic))
