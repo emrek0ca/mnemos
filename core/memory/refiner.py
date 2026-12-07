@@ -26,7 +26,7 @@ class MemoryRefiner:
         if self.encoder:
             try:
                 # Get existing facts that are semantically 'close'
-                existing_facts = list(self.knowledge.values())
+                existing_facts = [f for f in self.knowledge.values() if not f.is_obsolete and not f.is_locked]
                 if not existing_facts:
                     return []
                 

@@ -135,7 +135,7 @@ class BaselinePersonaBuilder:
         if semantic_memories:
             prompt += "\nKNOWN FACTS ABOUT THE USER:\n"
             for mem in semantic_memories:
-                prompt += f"- {mem.content}\n"
+                prompt += f"- {getattr(mem, 'fact', getattr(mem, 'content', ''))}\n"
                 
         prompt += "\nRespond naturally as if you ARE the user."
         return prompt

@@ -8,7 +8,7 @@ Supported backends (set INFERENCE_BACKEND in .env or environment):
   stub       — Returns placeholder text; useful for offline testing
 """
 
-from typing import List, Optional, Any
+from typing import List, Optional, Any, Dict, Tuple
 from loguru import logger
 from core.config.settings import settings
 
@@ -74,7 +74,10 @@ class InferenceEngine:
                         logger.error(f"Perceptual failure on {media_uri}: {ve}")
         
         # 2. Build the extraction prompt
-        history_text = "\n".join([f"[{e.sender_id}]: {e.content}" for e in episodes])
+        user_episodes = [e for e in episodes if getattr(e, "sender_id", None) not in (None, "assistant", "system", "tool")]
+        if not user_episodes:
+            return {}
+        history_text = "\n".join(f"[{e.sender_id}]: {e.content}" for e in user_episodes)
         vision_text = "\n".join(vision_insights)
         
         prompt = f"""

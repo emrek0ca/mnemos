@@ -1,6 +1,6 @@
 import json
 import numpy as np
-from datetime import datetime
+from uuid import uuid4
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 from loguru import logger
@@ -71,7 +71,7 @@ class EpisodicMemoryController(BaseMemoryController[EpisodicMemory]):
 
     def add(self, content: str, sender_id: str, importance: float = 1.0, metadata: Optional[Dict[str, Any]] = None) -> EpisodicMemory:
         memory = EpisodicMemory(
-            id=f"epi_{int(datetime.now().timestamp() * 1000)}",
+            id=f"epi_{uuid4().hex}",
             content=content,
             sender_id=sender_id,
             importance=importance,

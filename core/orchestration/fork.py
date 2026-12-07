@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -17,9 +18,17 @@ class MnemosForkManager:
         self.forks_dir = self.base_dir / "forks"
         self.forks_dir.mkdir(parents=True, exist_ok=True)
 
+    def _safe_fork_path(self, fork_id: str) -> Path:
+        if not isinstance(fork_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", fork_id):
+            raise ValueError("Invalid fork identifier")
+        target = self.forks_dir / fork_id
+        if target.resolve().parent != self.forks_dir.resolve():
+            raise ValueError("Fork escapes its storage directory")
+        return target
+
     def create_fork(self, fork_id: str, inherit: bool = True) -> Path:
         """Creates a new isolated memory fork."""
-        target_path = self.forks_dir / fork_id
+        target_path = self._safe_fork_path(fork_id)
         if target_path.exists():
             logger.warning(f"Fork '{fork_id}' already exists. Skipping creation.")
             return target_path
@@ -44,7 +53,7 @@ class MnemosForkManager:
 
     def delete_fork(self, fork_id: str):
         """Removes an isolated sandbox."""
-        target_path = self.forks_dir / fork_id
+        target_path = self._safe_fork_path(fork_id)
         if target_path.exists():
             shutil.rmtree(target_path)
             logger.info(f"Fork '{fork_id}' dissolved.")
@@ -53,4 +62,4 @@ class MnemosForkManager:
         """Returns the artifact root for a specific fork."""
         if not fork_id or fork_id == "main":
             return self.base_dir
-        return self.forks_dir / fork_id
+        return self._safe_fork_path(fork_id)
