@@ -62,7 +62,8 @@ class VisionPerceptionEngine:
             # Extract emotional markers from pixels
             resonance_data = self.inference.analyze_visual_resonance(b64_img)
             # Map description to affect scores
-            return self.inference.affect.analyze_image_pulse(resonance_data.get("description", ""))
+            from core.cognition.affect import MnemosAffect
+            return MnemosAffect().analyze_image_pulse(resonance_data.get("description", ""))
         except Exception as e:
             logger.error(f"Visual Resonance Audit Failed: {e}")
             return {"valence": 0.0, "arousal": 0.0}

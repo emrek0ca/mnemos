@@ -64,7 +64,7 @@ class MemoryController:
         """
         # 1. Select unconsolidated episodes
         recent = self.episodic.retrieve_recent(limit=20)
-        unconsolidated = [m for m in recent if not m.metadata.get("consolidated")]
+        unconsolidated = [m for m in recent if not m.metadata.get("consolidated") and m.sender_id not in ("assistant", "system", "tool")]
         
         if len(unconsolidated) < 5:
             logger.debug("Insufficient new episodic data for meaningful consolidation.")

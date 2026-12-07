@@ -76,7 +76,7 @@ class InferenceEngine:
         # 2. Build the extraction prompt
         user_episodes = [e for e in episodes if getattr(e, "sender_id", None) not in (None, "assistant", "system", "tool")]
         if not user_episodes:
-            return {}
+            return ConsolidatedMemory(new_facts=[])
         history_text = "\n".join(f"[{e.sender_id}]: {e.content}" for e in user_episodes)
         vision_text = "\n".join(vision_insights)
         
@@ -126,7 +126,7 @@ class InferenceEngine:
                         fact=f["fact"],
                         confidence=f["confidence"],
                         category=f.get("category", "general"),
-                        source_ids=[e.id for e in episodes],
+                        source_ids=[e.id for e in user_episodes],
                         original_media_uri=media_uri
                     ))
                 return ConsolidatedMemory(new_facts=facts)
@@ -142,7 +142,10 @@ class InferenceEngine:
         """
         logger.info(f"Synthesizing Behavioral DNA from {len(episodes)} episodes...")
         
-        history_text = "\n".join([f"[{e.sender_id}]: {e.content}" for e in episodes])
+        user_episodes = [e for e in episodes if getattr(e, "sender_id", None) not in (None, "assistant", "system", "tool")]
+        if not user_episodes:
+            return {}
+        history_text = "\n".join(f"[{e.sender_id}]: {e.content}" for e in user_episodes)
         prompt = f"""
         Analyze the conversation history and characterize the USER'S personality markers.
         Return a JSON object with scores from 0.0 to 1.0 for:
