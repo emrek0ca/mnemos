@@ -1,6 +1,6 @@
 import numpy as np
 import threading
-from typing import List, Optional
+from typing import List, Optional, Union
 from loguru import logger
 
 class SemanticEncoder:
@@ -33,21 +33,19 @@ class SemanticEncoder:
             # Weighted toward small footprint + high semantic density (v7.0.0 Multilingual)
             self._encoder = SentenceTransformer(model_name)
             logger.info(f"Semantic Encoder: Substrate online ({model_name}).")
-        except ImportError:
-            logger.warning("Semantic Encoder: sentence-transformers missing. Falling back to discrete heuristics.")
+        except Exception:
+            logger.warning("Semantic Encoder unavailable. Falling back to lexical search.")
             self._encoder = None
 
-    def encode(self, texts: List[str]) -> np.ndarray:
-        """Generates high-fidelity vector embeddings."""
-        if not self._encoder:
-            # Fallback embedding (simple count vector or zero vector)
-            return np.zeros((len(texts), 384), dtype=np.float32)
-            
-        try:
-            return self._encoder.encode(texts, convert_to_numpy=True).astype(np.float32)
-        except Exception as e:
-            logger.error(f"Encoding Failure: {e}")
-            return np.zeros((len(texts), 384), dtype=np.float32)
+    @property
+    def available(self) -> bool:
+        return self._encoder is not None
+
+    def encode(self, texts: Union[str, List[str]], **kwargs) -> np.ndarray:
+        """Accept both scalar and batch calls, without fabricating vectors."""
+        if not self.available:
+            raise RuntimeError("Semantic encoder unavailable")
+        return self._encoder.encode(texts, convert_to_numpy=True, **kwargs).astype(np.float32)
 
     def calculate_coherence(self, texts: List[str]) -> float:
         """
@@ -57,12 +55,20 @@ class SemanticEncoder:
         if not texts or len(texts) < 2:
             return 1.0
 
-        embs = self.encode(texts)
+        if not self.available:
+            return 1.0 if len(set(texts)) == 1 else 0.0
+        try:
+            embs = self.encode(texts)
+        except Exception:
+            return 0.0
         if embs.shape[0] < 2:
-            return 1.0
+            return 0.0
 
         # Global average cosine similarity
-        norm_embs = embs / np.linalg.norm(embs, axis=1, keepdims=True)
+        norms = np.linalg.norm(embs, axis=1, keepdims=True)
+        if not np.isfinite(embs).all() or np.any(norms == 0):
+            return 0.0
+        norm_embs = embs / norms
         # Calculate pair-wise similarity matrix
         sim_matrix = np.dot(norm_embs, norm_embs.T)
         

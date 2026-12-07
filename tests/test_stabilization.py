@@ -45,3 +45,37 @@ def test_fork_rejects_path_escape(tmp_path, identifier):
         manager.create_fork(identifier)
     with pytest.raises(ValueError):
         manager.delete_fork(identifier)
+
+
+
+def test_inference_configuration_is_not_shared():
+    from core.inference.engine import InferenceEngine
+    first = InferenceEngine(mode="baseline")
+    second = InferenceEngine(mode="finetuned", model_path="test-model")
+    assert first is not second
+    assert first.mode == "baseline"
+    assert second.model_path == "test-model"
+
+
+def test_keyword_fallback(tmp_path, monkeypatch):
+    import core.memory.episodic as episodic
+    monkeypatch.setattr(episodic, "encoder", None)
+    mem = EpisodicMemoryController(tmp_path / "episodes.jsonl")
+    mem.add("coffee morning", "user")
+    mem.add("rain afternoon", "user")
+    assert mem.search("coffee")[0].content == "coffee morning"
+
+
+def test_swarm_latency_is_recorded(monkeypatch):
+    from core.config.settings import settings
+    from core.orchestration.lattice import MnemosLattice
+    monkeypatch.setattr(settings, "SWARM_ENABLED", True)
+    lattice = MnemosLattice()
+    node = lattice.peers[0]["id"]
+
+    async def generate(*args, **kwargs):
+        return {node: "answer"}, {node: True}, {node: 25.0}
+
+    monkeypatch.setattr(lattice.engine, "swarm_generate", generate)
+    assert asyncio.run(lattice.dispatch_to_swarm(["question"])) == {node: "answer"}
+    assert lattice.get_lattice_status()["node_health"][node]["avg_latency"] == 25.0

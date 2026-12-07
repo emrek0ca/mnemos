@@ -1,6 +1,7 @@
 from typing import List, Dict, Any, Optional
 from loguru import logger
 import hashlib
+import asyncio
 from core.config.settings import settings
 from core.inference.engine import InferenceEngine
 
@@ -66,14 +67,14 @@ class MnemosLattice:
         Broadcasts a thought to the collective neural lattice with dynamic pruning.
         """
         if not settings.SWARM_ENABLED:
-            return {"primary": self.engine.generate(context, system_prompt)}
+            return {"primary": await asyncio.to_thread(self.engine.generate, context, system_prompt)}
 
         active_nodes = self.get_active_nodes()
         if len(active_nodes) < 1:
             logger.error("Swarm Circuit Breaker: All nodes pruned. Falling back to primary.")
-            return {"fail_safe": self.engine.generate(context, system_prompt)}
+            return {"fail_safe": await asyncio.to_thread(self.engine.generate, context, system_prompt)}
 
-        task_id = self.propose_swarm_task(context[-1][:100])
+        task_id = self.propose_swarm_task(context[-1][:100] if context else "")
         self._active_tasks[task_id]["status"] = "processing"
         
         # Use the specific active nodes list for this generation
@@ -82,10 +83,10 @@ class MnemosLattice:
         # Record Performance & Latency Aesthetics (v6.1.0)
         for nid, success in performance.items():
             self.record_node_performance(nid, success)
-            if nid in self.node_health:
+            if nid in self._node_stats:
                 # Rolling avg latency
-                prev_lat = self.node_health[nid].get("avg_latency", latencies.get(nid, 0.0))
-                self.node_health[nid]["avg_latency"] = (prev_lat * 0.7) + (latencies.get(nid, 0.0) * 0.3)
+                prev_lat = self._node_stats[nid].get("avg_latency", latencies.get(nid, 0.0))
+                self._node_stats[nid]["avg_latency"] = (prev_lat * 0.7) + (latencies.get(nid, 0.0) * 0.3)
         
         self._active_tasks[task_id]["status"] = "completed"
         return results
@@ -93,7 +94,7 @@ class MnemosLattice:
     def propose_swarm_task(self, snippet: str) -> str:
         """Registers a new reasoning task in the lattice."""
         import hashlib, time
-        task_id = hashlib.md5(f"{snippet}{time.time()}".encode()).hexdigest()[:8]
+        task_id = "swarm_" + hashlib.md5(f"{snippet}{time.time()}".encode()).hexdigest()[:16]
         self._active_tasks[task_id] = {"snippet": snippet, "status": "pending"}
         return task_id
 
@@ -119,7 +120,7 @@ class MnemosLattice:
         return {
             "active_peers": len(self.get_active_nodes()),
             "total_peers": len(self.peers),
-            "pending_tasks": len([t for t in self._active_tasks.values() if t["status"] == "processing"]),
+            "pending_tasks": len([t for t in self._active_tasks.values() if t["status"] in ("pending", "processing")]),
             "connectivity": "optimal",
             "node_health": self._node_stats
         }

@@ -17,8 +17,6 @@ import asyncio
 import base64
 from core.cognition.models import ConsolidatedMemory, SemanticFact
 
-_global_engine = None
-
 class InferenceEngine:
     """
     Generates responses for the MNEMOS digital twin.
@@ -26,20 +24,11 @@ class InferenceEngine:
     Now evolved with System 2 Reflection (Consolidation) and Singleton Pattern.
     """
 
-    def __new__(cls, *args, **kwargs):
-        global _global_engine
-        if _global_engine is None:
-            _global_engine = super(InferenceEngine, cls).__new__(cls)
-            _global_engine._initialized = False
-        return _global_engine
-
     def __init__(self, mode: str = "baseline", model_path: Optional[str] = None):
-        if self._initialized: return
         self.mode = mode
         self.model_path = model_path
         self.baseline_gen = None
         self._lock = threading.Lock()
-        self._initialized = True
 
     def consolidate(self, episodes: List[Any], user_id: Optional[str] = None) -> ConsolidatedMemory:
         """
@@ -294,7 +283,7 @@ class InferenceEngine:
         
         if not swarm_results:
             logger.error("Swarm Parity Critical: All nodes distorted.")
-            primary_res = self.generate(context, system_prompt)
+            primary_res = await asyncio.to_thread(self.generate, context, system_prompt)
             return {"fail-safe": primary_res}, {"fail-safe": True}, {"fail-safe": 0.0}
             
         return swarm_results, performance_map, latency_map
